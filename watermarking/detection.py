@@ -2,7 +2,21 @@ import torch
 import scipy
 import numpy as np
 
+def _validate_token_ids(tokens,vocab_size):
+    if not isinstance(tokens,torch.Tensor):
+        tokens = torch.as_tensor(tokens)
+    if tokens.numel() == 0:
+        return
+    min_id = int(torch.min(tokens))
+    max_id = int(torch.max(tokens))
+    if min_id < 0 or max_id >= vocab_size:
+        raise ValueError(
+            "token ids must be in [0, %d), got range [%d, %d]" % (vocab_size, min_id, max_id)
+        )
+
 def permutation_test(tokens,vocab_size,n,k,seed,test_stat,n_runs=100,max_seed=100000):
+    _validate_token_ids(tokens,vocab_size)
+
     generator = torch.Generator()
     generator.manual_seed(int(seed))
 
@@ -11,7 +25,7 @@ def permutation_test(tokens,vocab_size,n,k,seed,test_stat,n_runs=100,max_seed=10
                             k=k,
                             generator=generator,
                             vocab_size=vocab_size)
-    p_val = 0
+    count = 0
     for run in range(n_runs):
         pi = torch.randperm(vocab_size)
         tokens = torch.argsort(pi)[tokens]
@@ -25,11 +39,14 @@ def permutation_test(tokens,vocab_size,n,k,seed,test_stat,n_runs=100,max_seed=10
                                 vocab_size=vocab_size,
                                 null=True)
         # assuming lower test values indicate presence of watermark
-        p_val += (null_result <= test_result).float() / n_runs
+        count += int(null_result <= test_result)
     
-    return p_val
+    # Phipson and Smyth (2010): (count + 1) / (n_runs + 1) is never 0
+    return torch.tensor((count + 1) / (n_runs + 1))
 
 def fast_permutation_test(tokens,vocab_size,n,k,seed,test_stat,null_results):
+    _validate_token_ids(tokens,vocab_size)
+
     generator = torch.Generator()
     generator.manual_seed(int(seed))
 
@@ -38,7 +55,8 @@ def fast_permutation_test(tokens,vocab_size,n,k,seed,test_stat,null_results):
                             k=k,
                             generator=generator,
                             vocab_size=vocab_size)
-    p_val = torch.searchsorted(null_results,test_result,right=True) / len(null_results)
+    count = torch.searchsorted(null_results,test_result,right=True)
+    p_val = (count + 1) / (len(null_results) + 1)
     return p_val
 
 def phi(tokens,n,k,generator,key_func,vocab_size,dist,null=False,normalize=False):
